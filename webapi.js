@@ -59,7 +59,7 @@
       const boards = Object.entries(BOARDS).map(([id, v]) => ({ id, name: v.name, cpu: v.cpu, leo: v.leo, flash: !!v.flash,
         jumper: v.jumper, conn: v.conn, expert: false, kb: (v.save[1] - v.save[0]) / 1024 }));
       return { version: VERSION, license: await licence(), boards, board: b, web: true, usb: FtdiUsb.supported() || WebSerial.supported(),
-        webupd: localStorage.getItem("pct_upd") === "1" };    // Update hidden until the phone read is checked on the bench
+        webupd: localStorage.getItem("pct_upd") !== "0" };    // phone read MD5 + K2000 bench steps 1-3 passed 2026-12-12
     },
     async select_board(id) { const r = eng.select_board(id); localStorage.setItem("pct_board", id); return r; },
     async ports_info() {
