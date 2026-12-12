@@ -359,5 +359,132 @@
     }
   }
 
-  G.PCT_ENGINE = { Engine, BOARDS, parseHeader, IDS };
+  // ---------------------------------------------------------------- Leonardo board check (port of engine.run_check)
+  const COMP = [["cpu", "CPU", "Processeur C165 (BSL)", "C165 CPU (BSL)"], ["ser", "T232 · CN4", "Liaison série RS232", "RS232 serial link"],
+    ["sup", "SUP", "Surveillance / reset (ADM691)", "Supervisor / reset (ADM691)"], ["cfg", "GAL · JP5", "Configuration de démarrage", "Startup configuration"],
+    ["boot", "BOOT", "EPROM de démarrage", "Boot EPROM"], ["fl1", "FL1", "Flash programme 1", "Program flash 1"],
+    ["fl2", "FL2", "Flash programme 2", "Program flash 2"], ["fw", "FW", "Firmware", "Firmware"],
+    ["sram", "SRAM", "Mémoire de travail", "Work RAM"], ["can", "CAN", "Contrôleur CAN (SJA1000)", "CAN controller (SJA1000)"],
+    ["lcdc", "LCDC", "Contrôleur écran (SED1354)", "Display controller (SED1354)"], ["pcmcia", "PCMCIA", "Lecteur carte mémoire", "Memory card slot"],
+    ["bat", "BAT", "Batterie de sauvegarde", "Backup battery"]];
+  // chip selects copied from BOOT (CS2 without READY so a missing WAIT never hangs the bus)
+  const CS_CFG = { 1: [0xFE18, 0x0081, 0xFF14, 0x044D], 2: [0xFE1A, 0x2009, 0xFF16, 0x04B0], 4: [0xFE1E, 0x800B, 0xFF1A, 0x041D] };
+  const RAM = 0xF00000, RAM_SIZE = 0x20000, CAN = 0x008000, LCDC = 0x3F0000, PCM_COMMON = 0x800000, PCM_ATTR = 0xC00000;
+  const floating = d => { for (let i = 0; i < d.length; i++) if (i & 1 ? ![0x80, 0xA0, 0xC0, 0xE0, 0].includes(d[i]) : d[i] !== 0) return false; return true; };
+  const P = Engine.prototype;
+  P.cs = async function (n) { const [a, av, bc, bv] = CS_CFG[n]; await this.b.c(a, av); await this.b.c(bc, bv); };
+  P.chk = function (key, status, detail = "") { this.check[key] = [status, detail]; this.emit("chk", { key, status, detail }); };
+  P.test_sram = async function () {                       // non-destructive: every word touched is restored
+    const b = this.b; await this.cs(4);
+    const rd = a => b.read16(a), a0 = RAM + 0x1000, keep = await rd(a0);
+    let badBits = 0;
+    try { for (const w of [0x55AA, 0xAA55, 0x0102, 0x0408, 0x1020, 0x4080, 0xFFFF, 0x0000]) { await b.c(a0, w); badBits |= (await rd(a0)) ^ w; } }
+    finally { await b.c(a0, keep); }
+    const offs = [0]; for (let k = 1; k <= 16; k++) offs.push(1 << k);
+    const saved = {}; for (const o of offs) saved[o] = await rd(RAM + o);
+    const badAddr = []; let mirror = false;
+    try {
+      for (let i = 0; i < offs.length; i++) await b.c(RAM + offs[i], 0xA500 | i);
+      for (let i = 0; i < offs.length; i++) {
+        const got = await rd(RAM + offs[i]);
+        if (got !== (0xA500 | i)) {
+          const j = (got & 0xFF00) === 0xA500 && (got & 0xFF) < offs.length ? got & 0xFF : i;
+          const line = offs[j] ? "A" + (Math.log2(offs[j]) | 0) : "A0";
+          if (!badAddr.includes(line)) badAddr.push(line);
+        }
+      }
+      mirror = (await rd(RAM + RAM_SIZE)) === 0xA500;
+    } finally { for (const o of [...offs].reverse()) await b.c(RAM + o, saved[o]); }
+    const ok = badBits === 0 && !badAddr.length;
+    let det = ok ? "D0-D7, A0-A16 OK" : badBits ? "data lines " + [...Array(16).keys()].filter(k => badBits >> k & 1).map(k => "D" + k % 8).join(",") : "address lines " + badAddr.join(",");
+    det += mirror ? " · 128 KB" : " · size?";
+    this.log(`SRAM test: ${det}`); return [ok, det];
+  };
+  P.test_can = async function () {
+    const b = this.b; await this.cs(1);
+    const r1 = await b.read(CAN, 32); await b.read(CAN, 32);
+    const mode = r1[0], sr = r1[2];
+    if (floating(r1) || r1.every(x => x === 0xFF) || r1.every(x => x === 0)) return [false, `no answer (MOD ${hex(mode, 2)})`];
+    if (!(mode & 1)) await b.c(CAN, mode | 1);
+    const keep = r1[4] | r1[5] << 8, bad = [];
+    try { for (const w of [0xAA55, 0x55AA, 0x0FF0]) { await b.c(CAN + 4, w); const got = await b.read16(CAN + 4); if (got !== w) bad.push(`${hex(w, 4)}->${hex(got, 4)}`); } }
+    finally { await b.c(CAN + 4, keep); }
+    const det = `MOD ${hex(mode, 2)} · SR ${hex(sr, 2)} · ` + (bad.length ? "R/W " + bad.join(" ") : "ACR/AMR R/W OK");
+    this.log(`CAN test: ${det}`); return [!bad.length, det];
+  };
+  P.test_lcdc = async function () {
+    const b = this.b; await this.cs(2);
+    const r1 = await b.read(LCDC, 16), r2 = await b.read(LCDC, 16), rev = r1[0];
+    const ok = eq(r1, r2) && !floating(r1) && rev !== 0 && rev !== 0xFF;
+    const det = ok ? `REG[00]=${hex(rev, 2)} (product ${(rev >> 2).toString(2).padStart(6, "0")}, rev ${rev & 3})` : `no stable answer (REG[00]=${hex(rev, 2)})`;
+    this.log(`LCDC test: ${det}`); return [ok, det];
+  };
+  P.test_pcmcia = async function () {
+    const b = this.b; await this.cs(4);
+    const a1 = await b.read(PCM_ATTR, 32), a2 = await b.read(PCM_ATTR, 32), c1 = await b.read(PCM_COMMON, 16);
+    const cis = a1.filter((_, i) => !(i & 1));
+    if (eq(a1, a2) && [0x01, 0x17, 0x18].includes(cis[0]) && cis[1] !== 0 && cis[1] !== 0xFF)
+      return [true, `card present · CIS tuple ${hex(cis[0], 2)} len ${cis[1]}`];
+    if (eq(a1, a2) && eq(c1, await b.read(PCM_COMMON, 16)) && c1.some(x => x !== 0xFF && x !== 0)) return [true, "card without CIS"];
+    return [null, "no card inserted (insert one to test the slot)"];
+  };
+  P.run_check = async function () {
+    const b = this.need(); if (!this.B.leo) throw new Error("Leonardo only");
+    this.check = {};
+    for (const [k] of COMP) this.chk(k, "wait");
+    this.chk("cpu", "run"); let ok = await b.ping();
+    this.chk("cpu", ok ? "ok" : "bad", this.ident ? `BSL ident ${hex(this.ident, 2)}` : "BSL");
+    this.chk("ser", ok ? "ok" : "bad", "CN4 · 19200");
+    this.chk("sup", "run"); let good = true;
+    for (let i = 0; i < 10; i++) { good = good && await b.ping(); await sleep(1000); this.prog((i + 1) / 40, "SUP"); }
+    this.chk("sup", good ? "ok" : "bad", "10 s");
+    const rp = await b.read16(RP0H), bc0 = await b.read16(0xFF0C);
+    this.chk("cfg", rp === 0x00F7 && bc0 === 0x0600 ? "ok" : "bad", `RP0H ${hex(rp, 4)} · BUSCON0 ${hex(bc0, 4)}`);
+    this.chk("boot", "run");
+    const boot = new Uint8Array(0x4000);
+    for (let a = 0; a < 0x4000; a += 1024) { boot.set(await b.read(a, 1024), a); this.prog(0.25 + 0.4 * a / 0x4000, "BOOT"); }
+    const bh = parseHeader(boot.subarray(0x1F0, 0x280));
+    this.chk("boot", bh ? "ok" : "bad", bh ? "V" + bh.version : "—");
+    for (const [key, base] of [["fl1", 0x400000], ["fl2", 0x500000]]) {
+      this.chk(key, "run"); let fine = true;
+      for (const off of [0, 0x40000, 0x80000, 0xC0000]) { const d1 = await b.read(base + off, 64), d2 = await b.read(base + off, 64); fine = fine && eq(d1, d2) && !floating(d1); }
+      this.chk(key, fine ? "ok" : "bad", "M29F800AB");
+    }
+    this.prog(0.85, "FW");
+    const ah = parseHeader(await b.read(0x4001F0, 0x90));
+    this.chk("fw", ah ? "ok" : "bad", ah ? `V${ah.version} · ${ah.desc.slice(0, 30)}` : "no program header");
+    for (const [key, fn] of [["sram", "test_sram"], ["can", "test_can"], ["lcdc", "test_lcdc"], ["pcmcia", "test_pcmcia"]]) {
+      this.chk(key, "run");
+      let r; try { r = await this[fn](); } catch (e) { r = [false, e.message]; }
+      this.chk(key, r[0] === null ? "na" : r[0] ? "ok" : "bad", r[1]);
+    }
+    this.chk("bat", "na", "battery test on the PC version");
+    this.prog(1, "");
+    const d = new Date();
+    this.last = { date: d.toISOString().slice(0, 16).replace("T", " "), boot: bh ? `${bh.tag} V${bh.version}` : "—",
+      app: ah ? `${ah.tag} V${ah.version}` : "—", desc: ah ? ah.desc : "" };
+    const vals = Object.values(this.check);
+    return { ok: vals.filter(v => v[0] === "ok").length, bad: vals.filter(v => v[0] === "bad").length, boot: this.last.boot, app: this.last.app, desc: this.last.desc };
+  };
+  P.report_html = function (serial, lang, version) {
+    if (!this.last) throw new Error("no check yet");
+    const fr = lang === "fr", e = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const lab = { ok: ["Bon", "Good"], bad: ["Défectueux", "Faulty"], na: ["Non testé", "Not tested"], wait: ["—", "—"], run: ["—", "—"] };
+    const rows = COMP.map(([k, code, f, en]) => { const [st, det] = this.check[k] || ["na", ""];
+      return `<tr class="${st}"><td>${code}</td><td>${fr ? f : en}</td><td>${lab[st][fr ? 0 : 1]}</td><td>${e(det)}</td></tr>`; }).join("");
+    const nBad = Object.values(this.check).filter(v => v[0] === "bad").length;
+    const verdict = nBad ? (fr ? `CARTE DÉFECTUEUSE (${nBad})` : `BOARD FAULTY (${nBad})`) : (fr ? "CARTE BONNE" : "BOARD GOOD");
+    return `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>PiCoTextio ${e(serial)}</title>
+<style>body{font:14px 'Segoe UI',Arial;margin:20px;color:#2d2a3e;background:#f4f1ec}.card{background:#fff;border-radius:18px;padding:20px}
+table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #eee;padding:7px;text-align:left}
+.ok td:nth-child(3){color:#1f8a4c;font-weight:600}.bad td:nth-child(3){color:#c8423b;font-weight:700}.na{color:#999}
+.v{font-size:21px;font-weight:800;color:${nBad ? "#c8423b" : "#1f8a4c"}}</style>
+<div class="card"><h1>PiCoTextio · ${fr ? "Rapport de vérification" : "Board check report"}</h1>
+<p>${e(this.B.name)} · ${e(this.B.cpu)}<br>${fr ? "N° de carte" : "Board no."}: <b>${e(serial)}</b> · ${this.last.date}<br>
+BOOT ${e(this.last.boot)} · FW ${e(this.last.app)} ${e(this.last.desc)}</p><p class="v">${verdict}</p>
+<table><tr><th>Code</th><th>${fr ? "Composant" : "Component"}</th><th>${fr ? "Résultat" : "Result"}</th><th>${fr ? "Détail" : "Detail"}</th></tr>${rows}</table>
+<p style="margin-top:20px;color:#888;font-size:12px">${fr ? "Généré par" : "Generated by"} PiCoTextio ${e(version)} · © PiCo Electronic</p></div>`;
+  };
+
+  G.PCT_ENGINE = { Engine, BOARDS, parseHeader, IDS, COMP };
 })(typeof window !== "undefined" ? window : globalThis);

@@ -212,7 +212,7 @@ body.ro .write, body.k2k-noleo [data-leo] { display: none }
 @media (max-width: 720px) { .hero { grid-template-columns: 1fr } .lamp small { display: none } }
 
 /* phone (web version): no expert mode, no folders, no test; update shown once enabled */
-body.web #m_expert, body.web #r_folder, body.web [data-leo] { display: none !important }
+body.web #m_expert, body.web #r_folder { display: none !important }
 body.web:not(.webupd) .write { display: none !important }
 #nousb span { display: block; color: var(--mute) }
 @media (max-width: 600px) {

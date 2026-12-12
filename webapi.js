@@ -3,7 +3,7 @@
   if (G.pywebview && G.pywebview.api) return;                       // running inside the PC app: nothing to do
   const { FtdiUsb, WebSerial, md5 } = G.PCT_T;
   const { Engine, BOARDS } = G.PCT_ENGINE;
-  const VERSION = "0.4-web-20261212-2300";
+  const VERSION = "0.4-web-20261212-2327";
   const MASTER_SHA256 = ["62a2ea94fd266fd0ec8ccc37d35d3ec43bf8b5d85eb9363508d72b205d10d57d"];   // same as licensing.py
   const ANDROID = /Android/i.test(navigator.userAgent);
   const emit = (k, d) => { if (G.onEvent) G.onEvent(k, d); };
@@ -118,8 +118,13 @@
         return { ok: r.ok, bad: r.bad, steps: [r.ok ? "ok" : "verify"] };
       });
     },
-    async check() { throw new Error("not available on the phone"); },
-    async report() { throw new Error("not available on the phone"); },
+    check() { return one(() => eng.run_check()); },
+    async report(serial, lang) {
+      const sn = String(serial || "").replace(/[^A-Za-z0-9_-]/g, "") || "carte";
+      const d = new Date(), name = `PiCoTextio_${sn}_${d.toISOString().slice(0, 16).replace(/[-:T]/g, "")}.html`;
+      download(new TextEncoder().encode(eng.report_html(sn, lang, VERSION)), name);
+      return name;
+    },
     async open_folder() {},
     async license_status() { return licence(); },
     async license_install(text) {
