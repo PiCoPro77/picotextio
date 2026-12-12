@@ -3,7 +3,7 @@
   if (G.pywebview && G.pywebview.api) return;                       // running inside the PC app: nothing to do
   const { FtdiUsb, WebSerial, md5 } = G.PCT_T;
   const { Engine, BOARDS } = G.PCT_ENGINE;
-  const VERSION = "0.4-web-20261212-2341";
+  const VERSION = "0.4-web-20261212-2356";
   const MASTER_SHA256 = ["62a2ea94fd266fd0ec8ccc37d35d3ec43bf8b5d85eb9363508d72b205d10d57d"];   // same as licensing.py
   const ANDROID = /Android/i.test(navigator.userAgent);
   const emit = (k, d) => { if (G.onEvent) G.onEvent(k, d); };

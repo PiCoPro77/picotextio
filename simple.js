@@ -228,7 +228,7 @@ async function setConnected(on, lost) {
 }
 function renderHome() {
   const b = B();
-  document.body.classList.toggle("k2k-noleo", !b.leo && !(WEB && b.flash));     // K2000 test: phone version only
+  document.body.classList.toggle("k2k-noleo", !b.leo && !b.flash);              // test: Leonardo and K2000
   COMP_KEYS = b.leo ? COMP_LEO : COMP_K2K;
   $("hphoto").src = `img/${board}.jpg`; $("hname").textContent = t("b_" + board);
   const s = summary;
