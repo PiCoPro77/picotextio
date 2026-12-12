@@ -1,0 +1,247 @@
+/* PiCoTextio - simple screen. Same palette as the expert screen (user's choice); plain UI font, big targets.
+   The one bold element is the link lamp in the header: it tells the board state in words, icon and colour. */
+:root, [data-theme=dark] {
+  --bg: #262624; --bar: #1f1e1d; --card: #30302e; --well: #1f1e1d; --hover: #3a3a37; --line: #3e3e3a; --line2: #55544e;
+  --ink: #faf9f5; --mute: #b3b0a7; --dim: #85837b;
+  --acc: #d97757; --acc-ink: #1f1e1d; --acc-soft: rgba(217, 119, 87, .14);
+  --ok: #6fbf73; --ok-soft: rgba(111, 191, 115, .14); --bad: #ef6a62; --bad-soft: rgba(239, 106, 98, .14);
+  --wait: #e8b04b; --wait-soft: rgba(232, 176, 75, .15);
+  color-scheme: dark;
+}
+[data-theme=light] {
+  --bg: #f5f4ed; --bar: #eeece2; --card: #fbfaf6; --well: #f0eee6; --hover: #e9e6dc; --line: #e2dfd4; --line2: #cfcab9;
+  --ink: #34301f; --mute: #66645c; --dim: #8d8a80;
+  --acc: #c2603f; --acc-ink: #ffffff; --acc-soft: rgba(194, 96, 63, .12);
+  --ok: #2b8a50; --ok-soft: rgba(43, 138, 80, .12); --bad: #c0392b; --bad-soft: rgba(192, 57, 43, .1);
+  --wait: #b7791f; --wait-soft: rgba(183, 121, 31, .13);
+  color-scheme: light;
+}
+* { box-sizing: border-box; min-width: 0 }
+html, body { height: 100%; margin: 0 }
+body { background: var(--bg); color: var(--ink); display: flex; flex-direction: column;
+  font: 16px/1.5 "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif; overflow: hidden }
+button, input, textarea { font: inherit; color: inherit }
+[hidden] { display: none !important }
+.code { font-family: "Cascadia Mono", Consolas, monospace; font-size: .92em }
+:focus-visible { outline: 3px solid var(--acc); outline-offset: 2px }
+
+/* header */
+.bar { display: flex; align-items: center; gap: 20px; padding: 12px 22px; background: var(--bar); border-bottom: 1px solid var(--line) }
+.brand { display: flex; align-items: center; gap: 10px; font-size: 18px }
+.logo { color: var(--acc); font-size: 26px; line-height: 1 }
+.tools { margin-left: auto; display: flex; align-items: center; gap: 10px }
+.seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; border: 1px solid var(--line); background: var(--well) }
+.seg button { border: 0; background: transparent; padding: 5px 12px; border-radius: 7px; cursor: pointer; color: var(--mute); font-weight: 600 }
+.seg button.on { background: var(--card); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line2) }
+.icon { width: 40px; height: 40px; border-radius: 10px; border: 1px solid var(--line); background: var(--well); cursor: pointer; font-size: 18px; color: var(--mute) }
+.icon:hover { color: var(--ink); background: var(--hover) }
+.menu { position: relative }
+.menu-pop { position: absolute; right: 0; top: 48px; z-index: 30; display: none; flex-direction: column; min-width: 270px;
+  background: var(--card); border: 1px solid var(--line2); border-radius: 12px; padding: 6px; box-shadow: 0 12px 30px rgba(0,0,0,.35) }
+.menu-pop.on { display: flex }
+.menu-pop button { text-align: left; border: 0; background: transparent; padding: 10px 12px; border-radius: 8px; cursor: pointer; display: flex; flex-direction: column }
+.menu-pop button:hover { background: var(--hover) }
+.menu-pop small { color: var(--dim); font-size: 13px }
+body:not(.conn) .needconn { display: none }
+
+/* the link lamp */
+.lamp { display: flex; align-items: center; gap: 12px; padding: 8px 18px 8px 12px; border-radius: 999px; border: 1px solid var(--line2); background: var(--well) }
+.bulb { width: 22px; height: 22px; border-radius: 50%; flex: none; display: grid; place-items: center; font-size: 13px; font-weight: 800; color: var(--bar) }
+.lamp-t { display: flex; flex-direction: column; line-height: 1.2 }
+.lamp-t b { font-size: 15px }
+.lamp-t small { font-size: 12.5px; color: var(--mute) }
+.lamp.off .bulb { background: var(--dim) }
+.lamp.off .bulb::after { content: "–" }
+.lamp.on { border-color: var(--ok); background: var(--ok-soft) }
+.lamp.on .bulb { background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft), 0 0 16px var(--ok) }
+.lamp.on .bulb::after { content: "✓" }
+.lamp.on b { color: var(--ok) }
+.lamp.busy { border-color: var(--wait); background: var(--wait-soft) }
+.lamp.busy .bulb { background: var(--wait); animation: pulse 1.1s ease-in-out infinite }
+.lamp.busy .bulb::after { content: "…" }
+.lamp.lost { border-color: var(--bad); background: var(--bad-soft) }
+.lamp.lost .bulb { background: var(--bad) }
+.lamp.lost .bulb::after { content: "!" }
+.lamp.lost b { color: var(--bad) }
+@keyframes pulse { 50% { box-shadow: 0 0 0 7px var(--wait-soft) } }
+
+/* page */
+.main { flex: 1; overflow: auto; padding: 34px 24px 40px }
+.view { max-width: 900px; margin: 0 auto }
+h1 { font: 600 30px/1.2 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin: 0 0 8px }
+h2 { font: 600 22px/1.25 "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; margin: 0 0 14px }
+.lead { color: var(--mute); margin: 0 0 22px; font-size: 17px }
+.hint { color: var(--mute); font-size: 14.5px; margin: 6px 0 0 }
+
+/* board choice */
+.boards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; margin-bottom: 26px }
+.board { display: grid; grid-template-columns: 96px 1fr; gap: 14px; align-items: center; text-align: left; cursor: pointer;
+  padding: 10px 16px 10px 10px; border-radius: 14px; border: 2px solid var(--line); background: var(--card) }
+.board img { width: 96px; height: 72px; object-fit: cover; border-radius: 8px; filter: saturate(.85) }
+.board b { display: block; font-size: 17px }
+.board small { color: var(--mute); font-size: 13.5px }
+.board:hover { border-color: var(--line2) }
+.board[aria-checked=true] { border-color: var(--acc); background: var(--acc-soft) }
+.board[aria-checked=true] b::after { content: "  ✓"; color: var(--acc) }
+
+/* steps (a real sequence) */
+.steps, .usteps, .next { list-style: none; padding: 0; margin: 0 0 26px; display: grid; gap: 10px }
+.steps li, .usteps li { display: grid; grid-template-columns: 36px 1fr; gap: 14px; align-items: start; font-size: 17px }
+.n { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 15px;
+  background: var(--well); border: 1px solid var(--line2); color: var(--acc) }
+.steps b, .usteps b { font-weight: 600 }
+
+/* buttons */
+.big { border: 1px solid var(--line2); background: var(--card); padding: 12px 22px; border-radius: 12px; cursor: pointer; font-weight: 600; font-size: 16px }
+.big:hover:not(:disabled) { background: var(--hover) }
+.big.sm { padding: 8px 14px; font-size: 14px }
+.big.primary { background: var(--acc); border-color: var(--acc); color: var(--acc-ink) }
+.big.primary:hover:not(:disabled) { filter: brightness(1.07); background: var(--acc) }
+.big.danger { background: var(--bad); border-color: var(--bad); color: #fff }
+.big.danger:hover:not(:disabled) { filter: brightness(1.07); background: var(--bad) }
+.big:disabled { opacity: .45; cursor: not-allowed }
+#bconn { font-size: 19px; padding: 16px 44px }
+.go-row { display: flex; align-items: center; gap: 18px; flex-wrap: wrap }
+.port { color: var(--mute); font-size: 14.5px; display: flex; align-items: center; gap: 8px }
+.port select { font: inherit; color: var(--ink); background: var(--well); border: 1px solid var(--line2); border-radius: 8px; padding: 5px 8px }
+.linkb { border: 0; background: none; color: var(--acc); cursor: pointer; padding: 0; text-decoration: underline; font-size: 14.5px }
+.alert { margin-top: 22px; padding: 14px 18px; border-radius: 12px; border: 1px solid var(--bad); background: var(--bad-soft) }
+.alert b { color: var(--bad); display: block; margin-bottom: 4px; font-size: 17px }
+.alert ol { margin: 6px 0 0; padding-left: 22px }
+
+/* connected */
+.hero { display: grid; grid-template-columns: 170px 1fr; gap: 24px; align-items: center; margin-bottom: 30px }
+.hero img { width: 170px; height: 128px; object-fit: cover; border-radius: 12px; border: 1px solid var(--line) }
+.prog { font-size: 18px; margin: 0 }
+.prog .code { color: var(--ok); font-weight: 700; font-size: 18px }
+.actions { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 16px }
+.act { display: grid; grid-template-columns: 56px 1fr; grid-template-rows: auto auto; column-gap: 14px; text-align: left; align-items: center;
+  padding: 20px; border-radius: 16px; border: 1px solid var(--line); background: var(--card); cursor: pointer; min-height: 112px }
+.act:hover { border-color: var(--acc); background: var(--hover) }
+.act .ai { grid-row: 1 / 3; width: 52px; height: 52px; border-radius: 14px; display: grid; place-items: center; font-size: 26px;
+  background: var(--acc-soft); color: var(--acc) }
+.act b { font-size: 18px; align-self: end }
+.act small { color: var(--mute); font-size: 14px; align-self: start }
+body.ro .write, body.k2k-noleo [data-leo] { display: none }
+.last { margin-top: 22px; padding: 12px 16px; border-radius: 12px; background: var(--well); border: 1px solid var(--line); color: var(--mute); font-size: 15px }
+.last .ok { color: var(--ok); font-weight: 700 } .last .bad { color: var(--bad); font-weight: 700 }
+
+/* test */
+.back { border: 0; background: none; color: var(--mute); cursor: pointer; font-size: 15px; padding: 0; margin-bottom: 18px }
+.back:hover { color: var(--ink) }
+.verdict { display: flex; align-items: center; gap: 16px; padding: 18px 22px; border-radius: 16px; margin-bottom: 20px; font-size: 22px; font-weight: 600 }
+.verdict .badge { width: 52px; height: 52px; font-size: 28px; margin: 0 }
+.verdict.ok { background: var(--ok-soft); color: var(--ok); border: 1px solid var(--ok) }
+.verdict.bad { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad) }
+.verdict.run { background: var(--wait-soft); color: var(--wait); border: 1px solid var(--wait) }
+.checks { list-style: none; padding: 0; margin: 0 0 24px; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 8px }
+.checks li { display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: 10px; background: var(--card); border: 1px solid var(--line) }
+.checks .st { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; flex: none; font-weight: 800; font-size: 14px; background: var(--well); color: var(--dim) }
+.checks .ok .st { background: var(--ok); color: var(--bar) }
+.checks .bad .st { background: var(--bad); color: #fff }
+.checks .run .st { background: var(--wait); color: var(--bar) }
+.checks .bad { border-color: var(--bad) }
+.checks small { display: block; color: var(--mute); font-size: 13px }
+.in { background: var(--well); border: 1px solid var(--line2); border-radius: 10px; padding: 11px 14px; width: 260px }
+
+/* dialogs */
+.modal, .gate { position: fixed; inset: 0; z-index: 50; display: none; place-items: center; padding: 24px; background: rgba(15, 14, 13, .72) }
+.modal.on, .gate.on { display: grid }
+.card { width: min(620px, 100%); max-height: 100%; overflow: auto; background: var(--card); border: 1px solid var(--line2); border-radius: 18px; padding: 28px 30px; box-shadow: 0 24px 60px rgba(0,0,0,.45) }
+.usteps li > div { display: flex; flex-direction: column; gap: 10px; align-items: flex-start }
+.usteps small { color: var(--mute); font-size: 14px; display: block }
+.usteps .warn { color: var(--wait) }
+.fileinfo { font-size: 15px }
+.fileinfo .okf { color: var(--ok); font-weight: 600 }
+.fileinfo .badf { color: var(--bad); font-weight: 600 }
+.check { display: flex; gap: 12px; align-items: flex-start; cursor: pointer }
+.check input { width: 22px; height: 22px; margin: 2px 0 0; accent-color: var(--acc) }
+.mrow { display: flex; justify-content: flex-end; gap: 12px; margin-top: 22px; flex-wrap: wrap }
+
+/* progress */
+.prog-card { text-align: center }
+.plan { list-style: none; padding: 0; margin: 0 0 18px; display: flex; justify-content: center; gap: 8px; flex-wrap: wrap }
+.plan li { padding: 5px 14px; border-radius: 999px; font-size: 14px; border: 1px solid var(--line2); color: var(--dim) }
+.plan li.run { border-color: var(--wait); color: var(--wait); background: var(--wait-soft) }
+.plan li.done { border-color: var(--ok); color: var(--ok) }
+.plan li.done::before { content: "✓ " }
+.ring { --p: 0; width: 190px; height: 190px; margin: 6px auto 16px; border-radius: 50%; display: grid; place-items: center;
+  background: radial-gradient(closest-side, var(--card) 80%, transparent 81%), conic-gradient(var(--acc) calc(var(--p) * 1%), var(--well) 0) }
+.ring b { font: 700 40px/1 "Segoe UI Variable Display", "Segoe UI", sans-serif }
+.ring.done { background: radial-gradient(closest-side, var(--card) 80%, transparent 81%), conic-gradient(var(--ok) 100%, var(--well) 0) }
+.phase { font-size: 19px; font-weight: 600; min-height: 1.5em }
+.times { display: flex; justify-content: center; gap: 22px; color: var(--mute); font-size: 15px; margin: 6px 0 14px }
+.donot { display: inline-flex; gap: 10px; align-items: center; padding: 10px 16px; border-radius: 10px; background: var(--wait-soft); color: var(--wait); font-weight: 600; margin-bottom: 8px }
+#p_stop { margin-top: 10px }
+
+/* result */
+.res-card { text-align: center }
+.badge { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; margin: 0 auto 16px; font-size: 44px; font-weight: 800 }
+.badge.ok { background: var(--ok); color: var(--bar) }
+.badge.bad { background: var(--bad); color: #fff }
+.res-card p { color: var(--mute); font-size: 17px; margin: 0 0 14px; white-space: pre-line; overflow-wrap: anywhere }
+.next { text-align: left; counter-reset: n; margin: 0 0 6px }
+.next li { counter-increment: n; display: grid; grid-template-columns: 32px 1fr; gap: 12px; align-items: center; font-size: 16px }
+.next li::before { content: counter(n); width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 14px;
+  background: var(--well); border: 1px solid var(--line2); color: var(--acc) }
+.tech { text-align: left; margin-top: 10px; color: var(--dim); font-size: 13.5px }
+.tech summary { cursor: pointer }
+.tech pre { white-space: pre-wrap; background: var(--well); border-radius: 8px; padding: 10px; max-height: 180px; overflow: auto; font: 12.5px/1.45 "Cascadia Mono", Consolas, monospace }
+.res-card .mrow { justify-content: center }
+
+/* licence gate */
+.gate { background: var(--bg) }
+.f { display: block; font-size: 14px; color: var(--mute); margin: 14px 0 6px }
+.midrow { display: flex; gap: 10px; align-items: center }
+.midrow code { flex: 1; padding: 10px 12px; background: var(--well); border-radius: 8px; overflow-wrap: anywhere }
+.gate textarea { width: 100% }
+
+/* splash + toast */
+.splash { position: fixed; inset: 0; z-index: 90; background: var(--bg); display: grid; place-content: center; justify-items: center; gap: 6px; transition: opacity .4s }
+.splash.hide { opacity: 0; pointer-events: none }
+.sp-logo { color: var(--acc); font-size: 72px; line-height: 1 }
+.sp-logo.small { font-size: 40px; margin-bottom: 8px }
+.sp-name { font: 600 34px/1.2 "Segoe UI Variable Display", "Segoe UI", sans-serif }
+.sp-by { color: var(--dim); font-size: 14px }
+.toast { position: fixed; left: 50%; bottom: 26px; transform: translate(-50%, 20px); opacity: 0; transition: .25s; z-index: 80;
+  background: var(--card); border: 1px solid var(--line2); border-radius: 12px; padding: 12px 20px; font-weight: 600; max-width: 80vw }
+.toast.show { opacity: 1; transform: translate(-50%, 0) }
+.toast.err { border-color: var(--bad); color: var(--bad) }
+
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important } }
+@media (max-width: 720px) { .hero { grid-template-columns: 1fr } .lamp small { display: none } }
+
+/* phone (web version): no expert mode, no folders, no test; update shown once enabled */
+body.web #m_expert, body.web #r_folder, body.web [data-leo] { display: none !important }
+body.web:not(.webupd) .write { display: none !important }
+#nousb span { display: block; color: var(--mute) }
+@media (max-width: 600px) {
+  body { font-size: 15px }
+  .bar { gap: 10px; padding: 10px 12px; padding-top: max(10px, env(safe-area-inset-top)) }
+  .brand b { display: none }
+  .lamp { padding: 6px 12px 6px 8px; gap: 8px }
+  .lamp-t b { font-size: 14px }
+  .tools { gap: 6px }
+  .seg button { padding: 4px 8px }
+  .icon { width: 36px; height: 36px }
+  .main { padding: 20px 14px 28px }
+  h1 { font-size: 24px } h2 { font-size: 20px }
+  .lead { font-size: 15.5px; margin-bottom: 16px }
+  .boards { grid-template-columns: 1fr; gap: 10px; margin-bottom: 20px }
+  .board { grid-template-columns: 72px 1fr; padding: 8px 12px 8px 8px }
+  .board img { width: 72px; height: 56px }
+  .steps li, .usteps li { font-size: 15.5px; grid-template-columns: 30px 1fr; gap: 10px }
+  .n { width: 28px; height: 28px; font-size: 14px }
+  .go-row { flex-direction: column; align-items: stretch; gap: 12px }
+  #bconn { width: 100% }
+  .hero { grid-template-columns: 92px 1fr; gap: 14px; margin-bottom: 20px }
+  .hero img { width: 92px; height: 70px }
+  .hero h1 { font-size: 21px } .prog { font-size: 15.5px }
+  .actions { grid-template-columns: 1fr; gap: 10px }
+  .act { min-height: 84px; padding: 14px }
+  .card { padding: 22px 18px; border-radius: 16px }
+  .modal, .gate { padding: 12px }
+  .ring { width: 160px; height: 160px } .ring b { font-size: 34px }
+  .mrow { flex-direction: column-reverse } .mrow .big { width: 100% }
+  .in { width: 100% }
+}

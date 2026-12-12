@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="fr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1f1e1d">
+<title>PiCoTextio</title>
+<link rel="stylesheet" href="simple.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+</head>
+<body>
+<div class="splash" id="splash">
+  <div class="sp-logo">✻</div>
+  <div class="sp-name">PiCoTextio</div>
+  <div class="sp-by">PiCo Electronic · <span id="spver"></span></div>
+</div>
+
+<header class="bar">
+  <div class="brand"><span class="logo">✻</span><b>PiCoTextio</b></div>
+  <div class="lamp off" id="lamp" role="status" aria-live="polite">
+    <span class="bulb" aria-hidden="true"></span>
+    <span class="lamp-t"><b id="lampt"></b><small id="lamps"></small></span>
+  </div>
+  <div class="tools">
+    <div class="seg" id="lang"><button data-l="fr">FR</button><button data-l="en">EN</button></div>
+    <button class="icon" id="themeb" title=""><span aria-hidden="true">◐</span></button>
+    <div class="menu">
+      <button class="icon" id="menub" aria-haspopup="true"><span aria-hidden="true">⚙</span></button>
+      <div class="menu-pop" id="menup">
+        <button id="m_expert"><span data-t="m_expert"></span><small data-t="m_expert_s"></small></button>
+        <button id="m_disc" class="needconn"><span data-t="m_disc"></span></button>
+        <button id="m_about"><span data-t="m_about"></span></button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="main">
+  <!-- NOT CONNECTED -->
+  <section class="view" id="v-connect">
+    <h1 data-t="c_title"></h1>
+    <p class="lead" data-t="c_lead"></p>
+    <div class="boards" id="boards" role="radiogroup"></div>
+
+    <ol class="steps">
+      <li><span class="n">1</span><span id="st1"></span></li>
+      <li><span class="n">2</span><span id="st2"></span></li>
+      <li><span class="n">3</span><span id="st3"></span></li>
+    </ol>
+
+    <div class="go-row">
+      <button class="big primary" id="bconn"><span data-t="c_go"></span></button>
+      <div class="port" id="portrow"></div>
+    </div>
+    <div class="alert" id="cerr" hidden></div>
+    <div class="alert" id="nousb" hidden><b data-t="nousb"></b><span data-t="nousb_s"></span></div>
+  </section>
+
+  <!-- CONNECTED -->
+  <section class="view" id="v-home" hidden>
+    <div class="hero">
+      <img id="hphoto" alt="">
+      <div>
+        <h1 id="hname"></h1>
+        <p class="prog" id="hprog"></p>
+        <p class="hint" id="hfinish"></p>
+      </div>
+    </div>
+    <div class="actions" id="actions">
+      <button class="act" id="a_test" data-leo>
+        <span class="ai" aria-hidden="true">✓</span>
+        <b data-t="a_test"></b><small data-t="a_test_s"></small>
+      </button>
+      <button class="act" id="a_save">
+        <span class="ai" aria-hidden="true">⇣</span>
+        <b data-t="a_save"></b><small id="a_save_s"></small>
+      </button>
+      <button class="act write" id="a_upd">
+        <span class="ai" aria-hidden="true">⇡</span>
+        <b data-t="a_upd"></b><small data-t="a_upd_s"></small>
+      </button>
+    </div>
+    <div class="last" id="last" hidden></div>
+  </section>
+
+  <!-- TEST RESULT -->
+  <section class="view" id="v-test" hidden>
+    <button class="back" id="tback">← <span data-t="back"></span></button>
+    <div class="verdict" id="tverd"></div>
+    <ul class="checks" id="tlist"></ul>
+    <div class="go-row">
+      <input class="in" id="tserial" data-ph="t_serial">
+      <button class="big" id="trep"><span data-t="t_rep"></span></button>
+    </div>
+  </section>
+</main>
+
+<!-- UPDATE DIALOG -->
+<div class="modal" id="mupd" role="dialog" aria-modal="true" aria-labelledby="mupd_t">
+  <div class="card">
+    <h2 id="mupd_t" data-t="u_title"></h2>
+    <ol class="usteps">
+      <li><span class="n">1</span><div>
+        <b data-t="u_s1"></b>
+        <button class="big" id="ufile"><span data-t="u_pick"></span></button>
+        <div class="fileinfo" id="ufinfo"></div></div></li>
+      <li><span class="n">2</span><div>
+        <label class="check"><input type="checkbox" id="ubak" checked><span><b data-t="u_bak"></b><small id="ubak_s"></small></span></label></div></li>
+      <li><span class="n">3</span><div>
+        <b data-t="u_s3"></b><small class="warn" data-t="u_warn"></small></div></li>
+    </ol>
+    <div class="mrow">
+      <button class="big" id="ucancel"><span data-t="cancel"></span></button>
+      <button class="big danger" id="ugo" disabled><span id="ugo_t"></span></button>
+    </div>
+  </div>
+</div>
+
+<!-- PROGRESS -->
+<div class="modal" id="mprog" role="dialog" aria-modal="true" aria-labelledby="p_title">
+  <div class="card prog-card">
+    <h2 id="p_title"></h2>
+    <ol class="plan" id="p_plan"></ol>
+    <div class="ring" id="p_ring"><b id="p_pct">0%</b></div>
+    <div class="phase" id="p_phase"></div>
+    <div class="times"><span id="p_el"></span><span id="p_eta"></span></div>
+    <div class="donot" id="p_warn" hidden><span aria-hidden="true">⚠</span><span data-t="p_warn"></span></div>
+    <button class="big" id="p_stop" hidden><span data-t="stop"></span></button>
+  </div>
+</div>
+
+<!-- RESULT -->
+<div class="modal" id="mres" role="dialog" aria-modal="true" aria-labelledby="r_title">
+  <div class="card res-card">
+    <div class="badge" id="r_badge" aria-hidden="true"></div>
+    <h2 id="r_title"></h2>
+    <p id="r_msg"></p>
+    <ol class="next" id="r_next"></ol>
+    <details class="tech" id="r_techw"><summary data-t="r_tech"></summary><pre id="r_tech"></pre></details>
+    <div class="mrow">
+      <button class="big" id="r_folder" hidden><span data-t="r_folder"></span></button>
+      <button class="big primary" id="r_ok"><span data-t="ok"></span></button>
+    </div>
+  </div>
+</div>
+
+<!-- ABOUT -->
+<div class="modal" id="mabout" role="dialog" aria-modal="true">
+  <div class="card">
+    <div class="sp-logo small">✻</div>
+    <h2>PiCoTextio <span id="abver" class="code"></span></h2>
+    <p data-t="ab_desc"></p>
+    <p class="hint" data-t="ab_safe"></p>
+    <p class="hint">© PiCo Electronic</p>
+    <div class="mrow"><button class="big primary" id="ab_ok"><span data-t="ok"></span></button></div>
+  </div>
+</div>
+
+<!-- LICENCE -->
+<div class="gate" id="gate">
+  <div class="card">
+    <div class="sp-logo small">✻</div>
+    <h2 data-t="lic_t"></h2>
+    <p id="gate_msg"></p>
+    <label class="f" data-t="lic_mid"></label>
+    <div class="midrow"><code class="code" id="gate_mid"></code><button class="big sm" id="gate_copy"><span data-t="lic_copy"></span></button></div>
+    <p class="hint" data-t="lic_how"></p>
+    <label class="f" data-t="lic_paste"></label>
+    <textarea class="in" id="gate_txt" rows="4" spellcheck="false"></textarea>
+    <div class="mrow">
+      <button class="big" id="gate_file"><span data-t="lic_file"></span></button>
+      <button class="big primary" id="gate_apply"><span data-t="lic_apply"></span></button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+<script src="stages.js"></script>
+<script src="transport.js"></script>
+<script src="pct-engine.js"></script>
+<script src="webapi.js"></script>
+<script src="simple.js"></script>
+</body>
+</html>
