@@ -52,7 +52,7 @@ const I18N = {
     ab_safe: "Toute écriture est relue et comparée. Le processeur permet toujours de reprogrammer la carte.", theme: "Thème clair / sombre",
     COMP: { cpu: "Processeur", ser: "Liaison série", sup: "Surveillance et reset", cfg: "Configuration de démarrage", boot: "Mémoire de démarrage",
       fl1: "Mémoire programme 1", fl2: "Mémoire programme 2", fw: "Programme", sram: "Mémoire de travail", can: "Communication avec le métier (CAN)",
-      lcdc: "Contrôleur d’écran", pcmcia: "Lecteur de carte mémoire", bat: "Pile de sauvegarde" },
+      lcdc: "Contrôleur d’écran", pcmcia: "Lecteur de carte mémoire", bat: "Pile de sauvegarde", flash: "Mémoire programme (U11 + U12)" },
   },
   en: {
     off: "No board", off_s: "Not connected", busy: "Connecting…", busy_s: "Please wait", on: "Board connected", lost: "Link lost", lost_s: "Connect the board again",
@@ -105,10 +105,12 @@ const I18N = {
     ab_safe: "Every write is read back and compared. The processor can always reprogram the board.", theme: "Light / dark theme",
     COMP: { cpu: "Processor", ser: "Serial link", sup: "Supervisor and reset", cfg: "Startup configuration", boot: "Startup memory",
       fl1: "Program memory 1", fl2: "Program memory 2", fw: "Program", sram: "Work memory", can: "Loom communication (CAN)",
-      lcdc: "Display controller", pcmcia: "Memory card slot", bat: "Backup battery" },
+      lcdc: "Display controller", pcmcia: "Memory card slot", bat: "Backup battery", flash: "Program memory (U11 + U12)" },
   },
 };
-const COMP_KEYS = ["cpu", "ser", "sup", "cfg", "boot", "fl1", "fl2", "fw", "sram", "can", "lcdc", "pcmcia", "bat"];
+const COMP_LEO = ["cpu", "ser", "sup", "cfg", "boot", "fl1", "fl2", "fw", "sram", "can", "lcdc", "pcmcia", "bat"];
+const COMP_K2K = ["cpu", "ser", "sup", "cfg", "flash", "fw", "sram", "bat"];
+let COMP_KEYS = COMP_LEO;
 const KBPS = 1.4;                                     // measured read speed at 19200 baud, KB/s
 const UPD_MIN = { leonardo: 40, k2000_c167: 8 };      // update time without backup
 const BAK_PASSES = { leonardo: 1, k2000_c167: 2 };
@@ -226,7 +228,8 @@ async function setConnected(on, lost) {
 }
 function renderHome() {
   const b = B();
-  document.body.classList.toggle("k2k-noleo", !b.leo);
+  document.body.classList.toggle("k2k-noleo", !b.leo && !(WEB && b.flash));     // K2000 test: phone version only
+  COMP_KEYS = b.leo ? COMP_LEO : COMP_K2K;
   $("hphoto").src = `img/${board}.jpg`; $("hname").textContent = t("b_" + board);
   const s = summary;
   $("hprog").innerHTML = !s ? "" : s.program ? `${esc(t("prog_v"))} <span class="code">${esc(s.program)}</span>${s.detail ? " · " + esc(s.detail) : ""}`

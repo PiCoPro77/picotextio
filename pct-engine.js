@@ -428,8 +428,83 @@
     if (eq(a1, a2) && eq(c1, await b.read(PCM_COMMON, 16)) && c1.some(x => x !== 0xFF && x !== 0)) return [true, "card without CIS"];
     return [null, "no card inserted (insert one to test the slot)"];
   };
+  // ---------------------------------------------------------------- K2000 RTC-H check
+  // Map from the firmware start-up (00'05C4): SYSCON |= 84h, ADDRSEL1=0406h BUSCON1=04AFh (CS1 = 04'0000-07'FFFF,
+  // 16-bit, 256 KB = SRAM U8+U9), ADDRSEL2=0804h BUSCON2=060Bh (CS2 = 08'0000, 8-bit I/O). In BSL no CS1 is active,
+  // so 04'0000 shows the flash mirror; the SRAM test opens CS1 for its duration only and closes it again.
+  const K2K_COMP = [["cpu", "U1", "Processeur C167CR (BSL)", "C167CR CPU (BSL)"], ["ser", "U16 · X176", "Liaison série RS232", "RS232 serial link"],
+    ["sup", "U10", "Surveillance / reset (MAX691)", "Supervisor / reset (MAX691)"], ["cfg", "RP0H", "Configuration de démarrage", "Startup configuration"],
+    ["flash", "U11 + U12", "Flash programme (2 × AM29F010B)", "Program flash (2 × AM29F010B)"], ["fw", "FW", "Programme", "Program"],
+    ["sram", "U8 + U9", "Mémoire de travail (2 × CY62128)", "Work RAM (2 × CY62128)"], ["bat", "BT1", "Batterie de sauvegarde", "Backup battery"]];
+  const CLK = { 7: 4, 6: 3, 5: 2, 4: 5, 3: 1, 2: 1.5, 1: 0.5, 0: 2.5 };
+  P.test_k2k_sram = async function () {                 // non-destructive: every word touched is restored
+    const b = this.b, A1 = 0xFE18, B1 = 0xFF14, base = 0x040000;
+    const a1 = await b.read16(A1), b1 = await b.read16(B1);
+    const before = await b.read(base, 16);                 // flash mirror while CS1 is closed
+    let badBits = 0; const badAddr = [];
+    await b.c(A1, 0x0406); await b.c(B1, 0x04AF);          // open CS1 exactly as the firmware does
+    try {
+      const a0 = base + 0x1000, keep = await b.read16(a0);
+      try {
+        const pats = [0x55AA, 0xAA55, 0xFFFF, 0x0000]; for (let k = 0; k < 16; k++) pats.push(1 << k);
+        for (const w of pats) { await b.c(a0, w); badBits |= (await b.read16(a0)) ^ w; }
+      } finally { await b.c(a0, keep); }
+      const offs = [0]; for (let k = 1; k <= 17; k++) offs.push(1 << k);
+      const saved = {}; for (const o of offs) saved[o] = await b.read16(base + o);
+      try {
+        for (let i = 0; i < offs.length; i++) await b.c(base + offs[i], 0xA500 | i);
+        for (let i = 0; i < offs.length; i++) {
+          const got = await b.read16(base + offs[i]);
+          if (got !== (0xA500 | i)) {
+            const j = (got & 0xFF00) === 0xA500 && (got & 0xFF) < offs.length ? got & 0xFF : i;
+            const line = offs[j] ? "A" + (Math.log2(offs[j]) | 0) : "A0";
+            if (!badAddr.includes(line)) badAddr.push(line);
+          }
+        }
+      } finally { for (const o of [...offs].reverse()) await b.c(base + o, saved[o]); }
+    } finally { await b.c(B1, b1); await b.c(A1, a1); }   // close CS1: 04'0000 is the flash mirror again
+    const back = eq(await b.read(base, 16), before);
+    const ok = badBits === 0 && !badAddr.length && back;
+    const det = !back ? "CS1 not closed again" : ok ? "D0-D15, A1-A17 OK · 256 KB" :
+      badBits ? "data lines " + [...Array(16).keys()].filter(k => badBits >> k & 1).map(k => "D" + k).join(",") + (badBits & 0xFF && badBits >> 8 ? "" : badBits & 0xFF ? " (U8/U9 even)" : " (U8/U9 odd)")
+        : "address lines " + badAddr.join(",");
+    this.log(`K2000 SRAM test: ${det}`); return [ok, det];
+  };
+  P.run_check_k2k = async function () {
+    const b = this.need();
+    this.check = {};
+    for (const [k] of K2K_COMP) this.chk(k, "wait");
+    this.chk("cpu", "run"); const ok = await b.ping();
+    this.chk("cpu", ok ? "ok" : "bad", this.ident ? `BSL ident ${hex(this.ident, 2)}` : "BSL");
+    this.chk("ser", ok ? "ok" : "bad", "X176 · 19200");
+    this.chk("sup", "run"); let good = true;
+    for (let i = 0; i < 10; i++) { good = good && await b.ping(); await sleep(1000); this.prog((i + 1) / 30, "SUP"); }
+    this.chk("sup", good ? "ok" : "bad", "10 s");
+    const rp = await b.read16(RP0H), cs = (rp >> 1) & 3, sal = (rp >> 3) & 3, k = CLK[(rp >> 5) & 7];
+    const cfgOk = (cs === 0 || cs === 3) && (sal === 0 || sal === 2);   // firmware needs CS2..CS0 and A19..A16
+    this.chk("cfg", cfgOk ? "ok" : "bad", `RP0H ${hex(rp, 4)} · CPU ${5 * k} MHz (5 MHz × ${k})`);
+    this.chk("flash", "run"); this.prog(0.4, "FLASH");
+    let r; try { r = await this.kf_id(); } catch (e) { r = { ok: false, mfr: "?", dev: e.message, protected: [] }; }
+    this.chk("flash", r.ok && !r.protected.length ? "ok" : "bad",
+      r.ok ? (r.protected.length ? `protected: ${r.protected.join(", ")}` : `ID ${r.mfr} / ${r.dev} · 0 protected`) : `ID ${r.mfr} / ${r.dev} (expected 0101 / 2020)`);
+    this.chk("fw", "run"); this.prog(0.55, "FW");
+    const F = this.B.flash, v = await b.read(F.base, 4), rtx = await b.read(F.base + 0xCCE6, 7);
+    const rtxOk = String.fromCharCode(...rtx) === "RTX-166";
+    this.chk("fw", v[0] === 0xFA ? "ok" : "bad", v[0] === 0xFA ? `JMPS ${hex(v[1], 2)}:${hex(v[2] | v[3] << 8, 4)}${rtxOk ? " · RTX-166" : ""}` : "no program (no reset vector)");
+    this.chk("sram", "run"); this.prog(0.7, "SRAM");
+    try { r = await this.test_k2k_sram(); } catch (e) { r = [false, e.message]; }
+    this.chk("sram", r[0] ? "ok" : "bad", r[1]);
+    this.chk("bat", "na", "—");
+    this.prog(1, "");
+    const d = new Date();
+    this.last = { date: d.toISOString().slice(0, 16).replace("T", " "), boot: "—", app: rtxOk ? "RTX-166" : "—", desc: "" };
+    const vals = Object.values(this.check);
+    return { ok: vals.filter(x => x[0] === "ok").length, bad: vals.filter(x => x[0] === "bad").length, boot: "—", app: this.last.app, desc: "" };
+  };
   P.run_check = async function () {
-    const b = this.need(); if (!this.B.leo) throw new Error("Leonardo only");
+    const b = this.need();
+    if (this.B.flash) return this.run_check_k2k();
+    if (!this.B.leo) throw new Error("Leonardo only");
     this.check = {};
     for (const [k] of COMP) this.chk(k, "wait");
     this.chk("cpu", "run"); let ok = await b.ping();
@@ -470,7 +545,7 @@
     if (!this.last) throw new Error("no check yet");
     const fr = lang === "fr", e = x => String(x).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     const lab = { ok: ["Bon", "Good"], bad: ["Défectueux", "Faulty"], na: ["Non testé", "Not tested"], wait: ["—", "—"], run: ["—", "—"] };
-    const rows = COMP.map(([k, code, f, en]) => { const [st, det] = this.check[k] || ["na", ""];
+    const rows = (this.B.flash ? K2K_COMP : COMP).map(([k, code, f, en]) => { const [st, det] = this.check[k] || ["na", ""];
       return `<tr class="${st}"><td>${code}</td><td>${fr ? f : en}</td><td>${lab[st][fr ? 0 : 1]}</td><td>${e(det)}</td></tr>`; }).join("");
     const nBad = Object.values(this.check).filter(v => v[0] === "bad").length;
     const verdict = nBad ? (fr ? `CARTE DÉFECTUEUSE (${nBad})` : `BOARD FAULTY (${nBad})`) : (fr ? "CARTE BONNE" : "BOARD GOOD");
@@ -486,5 +561,5 @@ BOOT ${e(this.last.boot)} · FW ${e(this.last.app)} ${e(this.last.desc)}</p><p c
 <p style="margin-top:20px;color:#888;font-size:12px">${fr ? "Généré par" : "Generated by"} PiCoTextio ${e(version)} · © PiCo Electronic</p></div>`;
   };
 
-  G.PCT_ENGINE = { Engine, BOARDS, parseHeader, IDS, COMP };
+  G.PCT_ENGINE = { Engine, BOARDS, parseHeader, IDS, COMP, K2K_COMP };
 })(typeof window !== "undefined" ? window : globalThis);
