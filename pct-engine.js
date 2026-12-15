@@ -10,7 +10,10 @@
       save: [0x400000, 0x600000], jumper: "JP1", conn: "CN4" },
     k2000_c167: { name: "Nuova Vamatex K2000 · RTC-H", cpu: "Infineon SAF-C167CR-LM HA", ident: C167, leo: false, file: "K2000_RTC-H",
       save: [0x000000, 0x040000], jumper: "J1", conn: "X176", regions: { "0-262144": "FLASH_U11+U12" },
-      flash: { base: 0x040000, size: 0x40000, sect: 0x8000, mfr: 0x0101, dev: 0x2020, chips: "2 × AM29F010B" } },
+      flash: { base: 0x040000, size: 0x40000, sect: 0x8000, mfr: 0x0101, dev: 0x2020, chips: "2 × AM29F010B",
+        // same board with 2 x Am29F040B (2026-12-14): 64 KB sectors; base null = bus mirror of 00'0000 (SALSEL span);
+        // before erase (kf_window) above 256 KB must be a mirror or empty, else the file is not the whole flash
+        alt: { 0xA4A4: { sect: 0x20000, chips: "2 × AM29F040B", base: null, span: 0x100000 } } } },
   };
   const SPAN = { 0: 0x100000, 1: 0x10000, 2: null, 3: 0x40000 };
   const INTERNAL = [0x00F000, 0x00FFFF], BOOTROM = [0x000000, 0x007FFF];
@@ -82,7 +85,7 @@
       this.bid = id;
       return { id };
     }
-    async disconnect() { const t = this.t; this.t = null; this.b = null; this.ident = null; this.monX8 = false; if (t) try { await t.close(); } catch (e) {} }
+    async disconnect() { const t = this.t; this.t = null; this.b = null; this.ident = null; this.monX8 = false; this.kfv = null; if (t) try { await t.close(); } catch (e) {} }
 
     async connect(transport, board) {
       if (board) this.select_board(board);
@@ -158,7 +161,7 @@
         if (h) Object.assign(out, { program: "V" + h.version, detail: h.desc.split("**")[0].replace(/^[ *]+|[ *]+$/g, ""), present: true });
         else out.present = false;
       } else if (this.B.flash) {
-        const d = await b.read(this.B.flash.base, 16);
+        const d = await b.read(await this.zero(), 16);
         out.present = !allFF(d) && d[0] === 0xFA;
       }
       return out;
@@ -304,8 +307,8 @@
       return { ok, bad };
     }
 
-    // ---------------------------------------------------------------- K2000 flash (2 x Am29F010B, x8 + x8)
-    async kf() {
+    // ---------------------------------------------------------------- K2000 flash (2 x Am29F010B / Am29F040B, x8 + x8)
+    async kf_mon() {
       const F = this.B.flash; if (!F) throw new Error("no flash write for " + this.B.name);
       const b = this.need();
       if (!this.monX8) {
@@ -314,17 +317,47 @@
       }
       return F;
     }
+    async kf() {                                   // geometry of the chips really fitted (from their ID, once per connection)
+      await this.kf_mon();
+      if (!this.kfv) { const r = await this.kf_id(); if (!r.ok) throw new Error(`flash ID ${r.mfr}/${r.dev} is not ${this.kf_expect()}: nothing done`); }
+      return this.kfv;
+    }
+    kf_expect() { const F = this.B.flash; return [F.dev, ...Object.keys(F.alt || {}).map(Number)].map(d => `${hex(F.mfr, 4)}/${hex(d, 4)}`).join(" or "); }
+    async zero() {                                 // CPU address showing flash 00'0000 (BSL boot ROM hides 00'0000-7FFF)
+      return SPAN[(await this.b.read16(RP0H) >> 3) & 3] || this.B.flash.base;
+    }
     async kf_id() {
-      const F = await this.kf(), b = this.b, base = F.base;
-      let mfr, dev; const prot = [];
+      const F = await this.kf_mon(), b = this.b, base = F.base;   // unlock 555/2AA: high address bits don't care
+      let mfr, dev, G = null; const prot = [];
+      this.kfv = null;
       try {
         await b.c(base + 0xAAA, 0xAAAA); await b.c(base + 0x554, 0x5555); await b.c(base + 0xAAA, 0x9090);
         const d = await b.read(base, 4); mfr = d[0] | d[1] << 8; dev = d[2] | d[3] << 8;
-        for (let s = 0; s < F.size; s += F.sect) { const w = await b.read(base + s + 4, 2); if ((w[0] | w[1]) & 1) prot.push(hex(s)); }
+        const alt = mfr === F.mfr ? (F.alt || {})[dev] : null;
+        if (mfr === F.mfr && (dev === F.dev || alt)) {
+          G = Object.assign({}, F, alt || {}, { dev });
+          if (G.base == null) G.base = await this.zero();
+          for (let s = 0; s < G.size; s += G.sect) { const w = await b.read(G.base + s + 4, 2); if ((w[0] | w[1]) & 1) prot.push(hex(s)); }
+        }
       } finally { await b.c(base, 0xF0F0); }
-      const r = { mfr: hex(mfr, 4), dev: hex(dev, 4), protected: prot, ok: mfr === F.mfr && dev === F.dev };
-      this.log(`K2000 flash ID: ${r.mfr} / ${r.dev} · protected: ${prot.join(", ") || "none"}`);
+      this.kfv = G;
+      const r = { mfr: hex(mfr, 4), dev: hex(dev, 4), protected: prot, ok: !!G, chips: G ? G.chips : "?" };
+      this.log(`K2000 flash ID: ${r.mfr} / ${r.dev} = ${r.chips} · protected: ${prot.join(", ") || "none"}` + (G ? ` · window ${hex(G.base)}` : ""));
       return r;
+    }
+    async kf_window(G) {                           // before any erase, read-only (same as engine.kf_window)
+      const b = this.b, base = G.base;
+      for (const o of [0x8000, 0x10000, 0x20000, 0x30000])
+        if (o < G.size && !eq(await b.read(base + o, 64), await b.read(o, 64)))
+          throw new Error(`flash window ${hex(base)} is not 00'0000 (differs at ${hex(o)}): nothing erased`);
+      const span = G.span || G.size, kinds = new Set();
+      for (let o = G.size; o < span; o += 0x4000) {
+        const hi = await b.read(base + o + 0x100, 64), lo = await b.read(base + o % G.size + 0x100, 64);
+        if (eq(hi, lo)) kinds.add("mirror");
+        else if (allFF(hi)) kinds.add("empty");
+        else throw new Error(`${G.chips}: data above 256 KB (at ${hex(o)}), the 256 KB file is not the whole flash: nothing erased`);
+      }
+      if (span > G.size) this.log(`${G.chips} above 256 KB: ${[...kinds].sort().join(" + ")}` + (kinds.size === 1 && kinds.has("mirror") ? " (A17/A18 tied)" : ""));
     }
     async kf_erase(s, timeout = 30000) {
       const F = await this.kf(), b = this.b, base = F.base;
@@ -344,10 +377,13 @@
       throw new Error(`K2000 flash erase timeout at ${hex(s)}`);
     }
     async kf_update(raw) {
-      const F = await this.kf();
+      await this.kf_mon();
       const r = await this.kf_id();
-      if (!r.ok) throw new Error(`flash ID ${r.mfr}/${r.dev} is not ${F.chips}: nothing erased`);
+      if (!r.ok) throw new Error(`flash ID ${r.mfr}/${r.dev} is not ${this.kf_expect()}: nothing erased`);
       if (r.protected.length) throw new Error(`protected sectors ${r.protected.join(", ")}: nothing erased`);
+      const F = this.kfv;
+      if (raw.length !== F.size) throw new Error(`file ${raw.length} bytes, flash ${F.size}: nothing erased`);
+      await this.kf_window(F);
       const n = F.size / F.sect;
       for (let k = 0; k < n; k++) { this.prog(0.10 * k / n, `erase ${k + 1}/${n}`); await this.kf_erase(k * F.sect); }
       await this.programAt(F.base, 0, raw, f => this.prog(0.10 + 0.55 * f, `program ${Math.round(f * 100)}%`));
@@ -434,7 +470,7 @@
   // so 04'0000 shows the flash mirror; the SRAM test opens CS1 for its duration only and closes it again.
   const K2K_COMP = [["cpu", "U1", "Processeur C167CR (BSL)", "C167CR CPU (BSL)"], ["ser", "U16 · X176", "Liaison série RS232", "RS232 serial link"],
     ["sup", "U10", "Surveillance / reset (MAX691)", "Supervisor / reset (MAX691)"], ["cfg", "RP0H", "Configuration de démarrage", "Startup configuration"],
-    ["flash", "U11 + U12", "Flash programme (2 × AM29F010B)", "Program flash (2 × AM29F010B)"], ["fw", "FW", "Programme", "Program"],
+    ["flash", "U11 + U12", "Flash programme (2 × AM29F010B / 040B)", "Program flash (2 × AM29F010B / 040B)"], ["fw", "FW", "Programme", "Program"],
     ["sram", "U8 + U9", "Mémoire de travail (2 × CY62128)", "Work RAM (2 × CY62128)"], ["bat", "BT1", "Batterie de sauvegarde", "Backup battery"]];
   const CLK = { 7: 4, 6: 3, 5: 2, 4: 5, 3: 1, 2: 1.5, 1: 0.5, 0: 2.5 };
   P.test_k2k_sram = async function () {                 // non-destructive: every word touched is restored
@@ -486,9 +522,9 @@
     this.chk("flash", "run"); this.prog(0.4, "FLASH");
     let r; try { r = await this.kf_id(); } catch (e) { r = { ok: false, mfr: "?", dev: e.message, protected: [] }; }
     this.chk("flash", r.ok && !r.protected.length ? "ok" : "bad",
-      r.ok ? (r.protected.length ? `protected: ${r.protected.join(", ")}` : `ID ${r.mfr} / ${r.dev} · 0 protected`) : `ID ${r.mfr} / ${r.dev} (expected 0101 / 2020)`);
+      r.ok ? (r.protected.length ? `protected: ${r.protected.join(", ")}` : `ID ${r.mfr} / ${r.dev} · 0 protected`) : `ID ${r.mfr} / ${r.dev} (expected ${this.kf_expect()})`);
     this.chk("fw", "run"); this.prog(0.55, "FW");
-    const F = this.B.flash, v = await b.read(F.base, 4), rtx = await b.read(F.base + 0xCCE6, 7);
+    const z = await this.zero(), v = await b.read(z, 4), rtx = await b.read(z + 0xCCE6, 7);
     const rtxOk = String.fromCharCode(...rtx) === "RTX-166";
     this.chk("fw", v[0] === 0xFA ? "ok" : "bad", v[0] === 0xFA ? `JMPS ${hex(v[1], 2)}:${hex(v[2] | v[3] << 8, 4)}${rtxOk ? " · RTX-166" : ""}` : "no program (no reset vector)");
     this.chk("sram", "run"); this.prog(0.7, "SRAM");
